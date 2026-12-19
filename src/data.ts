@@ -1,147 +1,88 @@
-import squadsJson from '../squads.json';
+import teams2027 from './data/teams2027.json';
 
 export type Role = 'BAT' | 'BOWL' | 'AR' | 'WK';
+export type PlayerStatus = 'Retained' | 'New' | 'Traded';
 
 export interface Player {
   id: string;
+  rank: number;
   name: string;
+  status: PlayerStatus;
+  roleLabel: string;
   role: Role;
+  priceCr: number;
+  priceDisplay: string;
   isOverseas: boolean;
   imageId?: string;
 }
 
 export interface Team {
   id: string;
-  name: string;
   shortName: string;
+  name: string;
   color: string;
   secondaryColor: string;
-  logoUrl: string;
+  pillBg: string;
+  pillText: string;
+  spentCr: number;
+  bought: number;
+  overseasCount: number;
+  remainingCr: number;
   squad: Player[];
 }
 
-type SquadJsonPlayer = {
-  name: string;
-  isOverseas: boolean;
-  role: Role;
-  imageId?: string;
+export const PURSE_LIMIT_CR = 130;
+
+export const IPL_TEAMS: Team[] = teams2027 as Team[];
+
+export const getTeamById = (id?: string): Team | undefined =>
+  IPL_TEAMS.find((t) => t.id === id);
+
+export const formatCr = (value: number): string => {
+  const rounded = Math.round(value * 100) / 100;
+  return `₹${Number.isInteger(rounded) ? rounded : rounded.toString()} Cr`;
 };
 
-type SquadJson = Record<string, SquadJsonPlayer[]>;
+export interface AllPlayerRow extends Player {
+  teamId: string;
+  teamShortName: string;
+  teamName: string;
+  teamColor: string;
+}
 
-const SQUADS = squadsJson as SquadJson;
+export const ALL_PLAYERS: AllPlayerRow[] = IPL_TEAMS.flatMap((team) =>
+  team.squad.map((player) => ({
+    ...player,
+    teamId: team.id,
+    teamShortName: team.shortName,
+    teamName: team.name,
+    teamColor: team.color,
+  }))
+);
 
-const makePlayerId = (teamId: string, playerName: string) =>
-  `${teamId}_${playerName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')}`;
+export const ROLE_FULL_LABEL: Record<Role, string> = {
+  BAT: 'Batter',
+  BOWL: 'Bowler',
+  AR: 'All-Rounder',
+  WK: 'Wicketkeeper',
+};
 
-const mapSquad = (teamId: string): Player[] =>
-  (SQUADS[teamId] ?? []).map((p) => ({
-    id: makePlayerId(teamId, p.name),
-    name: p.name,
-    role: p.role,
-    isOverseas: p.isOverseas,
-    imageId: p.imageId,
-  }));
+export const STATUS_BADGE_CLASSES: Record<PlayerStatus, string> = {
+  Retained: 'bg-[#1e3a8a]/80 text-[#93c5fd] border border-[#3b82f6]/35',
+  New: 'bg-[#065f46]/80 text-[#6ee7b7] border border-[#10b981]/35',
+  Traded: 'bg-[#7c2d12]/80 text-[#fdba74] border border-[#f97316]/35',
+};
 
-export const IPL_TEAMS: Team[] = [
-  {
-    id: 'csk',
-    name: 'Chennai Super Kings',
-    shortName: 'CSK',
-    color: '#FFFF00',
-    secondaryColor: '#004BA0',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/2/2b/Chennai_Super_Kings_Logo.svg/1200px-Chennai_Super_Kings_Logo.svg.png',
-    squad: mapSquad('csk'),
-  },
-  {
-    id: 'dc',
-    name: 'Delhi Capitals',
-    shortName: 'DC',
-    color: '#00008B',
-    secondaryColor: '#FF0000',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/f/f5/Delhi_Capitals_Logo.svg/1200px-Delhi_Capitals_Logo.svg.png',
-    squad: mapSquad('dc'),
-  },
-  {
-    id: 'gt',
-    name: 'Gujarat Titans',
-    shortName: 'GT',
-    color: '#1B2133',
-    secondaryColor: '#B39A59',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/0/09/Gujarat_Titans_Logo.svg/1200px-Gujarat_Titans_Logo.svg.png',
-    squad: mapSquad('gt'),
-  },
-  {
-    id: 'kkr',
-    name: 'Kolkata Knight Riders',
-    shortName: 'KKR',
-    color: '#3A225D',
-    secondaryColor: '#B3A123',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/4/4c/Kolkata_Knight_Riders_Logo.svg/1200px-Kolkata_Knight_Riders_Logo.svg.png',
-    squad: mapSquad('kkr'),
-  },
-  {
-    id: 'lsg',
-    name: 'Lucknow Super Giants',
-    shortName: 'LSG',
-    color: '#005087',
-    secondaryColor: '#FF8200',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/a/a9/Lucknow_Super_Giants_IPL_Logo.svg/1200px-Lucknow_Super_Giants_IPL_Logo.svg.png',
-    squad: mapSquad('lsg'),
-  },
-  {
-    id: 'mi',
-    name: 'Mumbai Indians',
-    shortName: 'MI',
-    color: '#004BA0',
-    secondaryColor: '#D4AF37',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/c/cd/Mumbai_Indians_Logo.svg/1200px-Mumbai_Indians_Logo.svg.png',
-    squad: mapSquad('mi'),
-  },
-  {
-    id: 'pbks',
-    name: 'Punjab Kings',
-    shortName: 'PBKS',
-    color: '#ED1B24',
-    secondaryColor: '#D7A746',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/d/d4/Punjab_Kings_Logo.svg/1200px-Punjab_Kings_Logo.svg.png',
-    squad: mapSquad('pbks'),
-  },
-  {
-    id: 'rr',
-    name: 'Rajasthan Royals',
-    shortName: 'RR',
-    color: '#EA1A85',
-    secondaryColor: '#001D48',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/6/60/Rajasthan_Royals_Logo.png/320px-Rajasthan_Royals_Logo.png',
-    squad: mapSquad('rr'),
-  },
-  {
-    id: 'rcb',
-    name: 'Royal Challengers Bengaluru',
-    shortName: 'RCB',
-    color: '#EC1C24',
-    secondaryColor: '#000000',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/en/thumb/1/1c/Royal_Challengers_Bengaluru_logo.png/1200px-Royal_Challengers_Bengaluru_logo.png',
-    squad: mapSquad('rcb'),
-  },
-  {
-    id: 'srh',
-    name: 'Sunrisers Hyderabad',
-    shortName: 'SRH',
-    color: '#F26522',
-    secondaryColor: '#000000',
-    logoUrl:
-      'https://upload.wikimedia.org/wikipedia/commons/1/10/Sunrisers_Hyderabad.jpg',
-    squad: mapSquad('srh'),
-  },
-];
+export const SAVED_PRESETS_INDEX_KEY = 'ipl2027_saved_presets_index';
+export const savedPresetKey = (id: string) => `ipl2027_saved_preset_${id}`;
+export const teamDraftKey = (teamId: string) => `ipl2027_draft_${teamId}`;
+
+export interface SavedPreset {
+  id: string;
+  teamId: string;
+  teamShortName: string;
+  name?: string;
+  savedAt: number;
+  playingXI: Player[];
+  impactPlayer: Player | null;
+}

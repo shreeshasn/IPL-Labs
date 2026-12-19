@@ -1,24 +1,66 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { Moon, Sun, Save, Trash2, UserPlus, Users, Download, AlertCircle, CheckCircle2, ArrowLeft, GripVertical } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
-import { arrayMove, SortableContext, sortableKeyboardCoordinates, rectSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  GripVertical,
+  Plane,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import {
+  DndContext,
+  DragEndEvent,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import html2canvas from 'html2canvas';
-import { IPL_TEAMS, Team, Player, Role } from '../data';
+import {
+  IPL_TEAMS,
+  Player,
+  Role,
+  SAVED_PRESETS_INDEX_KEY,
+  STATUS_BADGE_CLASSES,
+  SavedPreset,
+  Team,
+  formatCr,
+  savedPresetKey,
+  teamDraftKey,
+} from '../data';
+import { TeamBadge } from '../components/TeamBadge';
+import { TeamPillBar } from '../components/TeamPillBar';
+import { PlayerAvatar } from '../components/PlayerAvatar';
 
-type SavedPreset = {
-  id: string;
-  teamId: string;
-  teamShortName: string;
-  savedAt: number;
-  playingXI: Player[];
-  impactPlayer: Player | null;
+const ROLE_FILTERS: { id: Role | 'ALL'; label: string }[] = [
+  { id: 'ALL', label: 'All' },
+  { id: 'BAT', label: 'BAT' },
+  { id: 'WK', label: 'WK' },
+  { id: 'AR', label: 'AR' },
+  { id: 'BOWL', label: 'BOWL' },
+];
+
+const ROLE_PILL_CLASSES: Record<Role, string> = {
+  BAT: 'bg-blue-500/20 text-blue-200',
+  BOWL: 'bg-red-500/20 text-red-200',
+  AR: 'bg-purple-500/20 text-purple-200',
+  WK: 'bg-emerald-500/20 text-emerald-200',
 };
-
-const SAVED_PRESETS_INDEX_KEY = 'ipl2026_saved_presets_index';
-const savedPresetKey = (id: string) => `ipl2026_saved_preset_${id}`;
 
 const downloadTextFile = (filename: string, contents: string, mime: string) => {
   const blob = new Blob([contents], { type: mime });
@@ -30,835 +72,712 @@ const downloadTextFile = (filename: string, contents: string, mime: string) => {
   URL.revokeObjectURL(url);
 };
 
-const safeBtoa = (s: string) => btoa(unescape(encodeURIComponent(s)));
-const makeTeamLogoSvgDataUrl = (shortName: string, primary: string, secondary: string) => {
-  const p = primary.replace('#', '');
-  const s = secondary.replace('#', '');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" width="220" height="220">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#${p}"/>
-      <stop offset="1" stop-color="#${s}"/>
-    </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#000" flood-opacity="0.35"/>
-    </filter>
-  </defs>
-  <circle cx="110" cy="110" r="104" fill="url(#g)" filter="url(#shadow)"/>
-  <circle cx="110" cy="110" r="98" fill="rgba(0,0,0,0.18)"/>
-  <circle cx="110" cy="110" r="92" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
-  <text x="50%" y="52%" dominant-baseline="middle" text-anchor="middle" fill="#fff" font-family="Oswald,Inter,system-ui,sans-serif" font-size="64" font-weight="900" letter-spacing="4">${shortName}</text>
-  <text x="50%" y="70%" dominant-baseline="middle" text-anchor="middle" fill="rgba(255,255,255,0.85)" font-family="Inter,system-ui,sans-serif" font-size="14" font-weight="700" letter-spacing="5">IPL LABS</text>
-</svg>`;
-  return `data:image/svg+xml;base64,${safeBtoa(svg)}`;
-};
+interface SortablePlayerCardProps {
+  player: Player;
+  index: number;
+  onRemove: (p: Player) => void;
+}
 
-const getPlayerImage = (playerName: string, imageId?: string) => {
-  if (imageId) {
-    return `https://www.iplt20.com/assets/images/teams-player/headshot/${imageId}.png`;
-  }
-  const bgColors = ['1e3a8a', '14532d', '7f1d1d', '4c1d95', '831843', '0f766e', 'b45309'];
-  const bg = bgColors[playerName.length % bgColors.length];
-  const initials = playerName.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 150" width="150" height="150"><rect width="150" height="150" fill="#${bg}"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="60" font-weight="bold">${initials}</text></svg>`;
-  return `data:image/svg+xml;base64,${btoa(svg)}`;
-};
+const SortablePlayerCard: React.FC<SortablePlayerCardProps> = React.memo(
+  ({ player, index, onRemove }) => {
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
+      useSortable({ id: player.id });
 
-const handleImageError = (e: React.SyntheticEvent<HTMLImageElement, Event>, playerName: string) => {
-  const bgColors = ['1e3a8a', '14532d', '7f1d1d', '4c1d95', '831843', '0f766e', 'b45309'];
-  const bg = bgColors[playerName.length % bgColors.length];
-  const initials = playerName.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 150" width="150" height="150"><rect width="150" height="150" fill="#${bg}"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="60" font-weight="bold">${initials}</text></svg>`;
-  const fallbackSrc = `data:image/svg+xml;base64,${btoa(svg)}`;
-  
-  if (e.currentTarget.src !== fallbackSrc) {
-    e.currentTarget.src = fallbackSrc;
-  }
-};
+    const style: React.CSSProperties = {
+      transform: CSS.Transform.toString(transform),
+      transition,
+      zIndex: isDragging ? 30 : undefined,
+    };
 
-const SortablePlayer: React.FC<{ player: Player; index: number; onRemove: (p: Player) => void }> = ({
-  player,
-  index,
-  onRemove,
-}) => {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-  } = useSortable({ id: player.id });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-
-  return (
-    <div 
-      ref={setNodeRef}
-      style={style}
-      className="bg-black/40 backdrop-blur-md p-3 rounded-2xl border border-white/20 flex flex-col items-center shadow-xl group relative overflow-hidden transition-transform hover:-translate-y-1 hover:scale-105"
-    >
-      <div className="absolute inset-0 bg-gradient-to-b from-white/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-      
-      <div className="absolute top-2 left-2 flex gap-1 z-20">
-        <button 
+    return (
+      <div
+        ref={setNodeRef}
+        style={style}
+        className={`group relative flex flex-col items-center rounded-xl border bg-[#071813]/85 p-3 text-center transition-colors ${
+          isDragging
+            ? 'border-[#f5c542] shadow-2xl'
+            : 'border-white/15 hover:border-emerald-300/60'
+        }`}
+      >
+        <button
+          type="button"
           onClick={() => onRemove(player)}
-          className="bg-red-500/80 hover:bg-red-500 text-white p-1.5 rounded-full opacity-0 group-hover:opacity-100 transition-all transform hover:scale-110 shadow-lg"
+          aria-label={`Remove ${player.name} from XI`}
           title="Remove from XI"
+          className="absolute top-1.5 left-1.5 rounded-full bg-red-600/85 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-red-500"
         >
           <Trash2 size={12} />
         </button>
-      </div>
 
-      <div 
-        {...attributes} 
-        {...listeners}
-        className="absolute top-2 right-2 text-white/50 hover:text-white cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 transition-opacity z-20"
-      >
-        <GripVertical size={16} />
-      </div>
-      
-      <div className="relative w-16 h-16 mb-3">
-        <div className="w-full h-full rounded-full overflow-hidden bg-slate-800 border-2 border-white/20 shadow-inner">
-          <img crossOrigin="anonymous" src={getPlayerImage(player.name, player.imageId)} alt={player.name} onError={(e) => handleImageError(e, player.name)} className="w-full h-full object-cover object-top" />
-        </div>
-        <div className="absolute -bottom-2 -right-2 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center font-black text-xs text-white shadow-lg border border-white/20">
-          {index + 1}
-        </div>
-      </div>
-      
-      <p className="font-bold text-sm truncate w-full text-white uppercase tracking-wide text-center">{player.name}</p>
-      <div className="flex items-center gap-1 mt-1.5">
-        <span className={`text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-widest ${
-          player.role === 'BAT' ? 'bg-blue-500/40 text-blue-100' :
-          player.role === 'BOWL' ? 'bg-red-500/40 text-red-100' :
-          player.role === 'AR' ? 'bg-purple-500/40 text-purple-100' :
-          'bg-emerald-500/40 text-emerald-100'
-        }`}>
-          {player.role}
-        </span>
-        {player.isOverseas && <span className="text-xs" title="Overseas Player">✈️</span>}
-      </div>
-    </div>
-  );
-};
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          aria-label={`Reorder ${player.name}`}
+          title="Drag to reorder"
+          className="absolute top-1.5 right-1.5 cursor-grab rounded p-1 text-white/55 hover:text-white active:cursor-grabbing"
+        >
+          <GripVertical size={15} />
+        </button>
 
-export default function TeamBuilder({ theme, toggleTheme }: { theme: 'dark' | 'light', toggleTheme: () => void }) {
+        <div className="relative mb-2 mt-1">
+          <PlayerAvatar name={player.name} role={player.role} size="md" />
+          <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-[#071813] bg-emerald-500 text-[10px] font-black text-[#041f15] tabular-nums">
+            {index + 1}
+          </span>
+        </div>
+
+        <p className="w-full truncate text-xs font-extrabold text-white">
+          {player.name}
+        </p>
+
+        <div className="mt-1 flex items-center justify-center gap-1.5">
+          <span
+            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${ROLE_PILL_CLASSES[player.role]}`}
+          >
+            {player.role}
+          </span>
+          {player.isOverseas && (
+            <Plane size={11} className="text-[#38bdf8] rotate-12" aria-label="Overseas" />
+          )}
+        </div>
+
+        <p className="mt-1 text-[10px] font-semibold tabular-nums text-emerald-200/80">
+          {player.priceDisplay}
+        </p>
+      </div>
+    );
+  }
+);
+
+export default function TeamBuilder() {
   const { teamId } = useParams<{ teamId: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  
-  const initialTeam = IPL_TEAMS.find(t => t.id === teamId) || IPL_TEAMS[0];
-  
-  const [selectedTeam, setSelectedTeam] = useState<Team>(initialTeam);
+
+  const team: Team = useMemo(
+    () => IPL_TEAMS.find((t) => t.id === teamId) ?? IPL_TEAMS[0],
+    [teamId]
+  );
+
   const [playingXI, setPlayingXI] = useState<Player[]>([]);
   const [impactPlayer, setImpactPlayer] = useState<Player | null>(null);
-  const [bench, setBench] = useState<Player[]>(initialTeam.squad);
   const [roleFilter, setRoleFilter] = useState<Role | 'ALL'>('ALL');
-  const [notification, setNotification] = useState<{ message: string; type: 'error' | 'success' } | null>(null);
-  
-  const pitchRef = useRef<HTMLDivElement>(null);
-  const exportStageRef = useRef<HTMLDivElement | null>(null);
+  const [benchSearch, setBenchSearch] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: 'error' | 'success' } | null>(null);
 
-  // Load saved preset on mount or team change
+  const pitchRef = useRef<HTMLDivElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const notify = (message: string, type: 'error' | 'success') => {
+    setToast({ message, type });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+  };
+
   useEffect(() => {
-    const team = IPL_TEAMS.find(t => t.id === teamId);
-    if (team) {
-      setSelectedTeam(team);
-      
-      const presetId = searchParams.get('preset');
-      const saved = presetId
-        ? localStorage.getItem(savedPresetKey(presetId))
-        : localStorage.getItem(`ipl2026_preset_${team.id}`);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          setPlayingXI(parsed.playingXI || []);
-          setImpactPlayer(parsed.impactPlayer || null);
-          
-          // Reconstruct bench
-          const xiIds = new Set((parsed.playingXI || []).map((p: Player) => p.id));
-          if (parsed.impactPlayer) xiIds.add(parsed.impactPlayer.id);
-          
-          setBench(team.squad.filter(p => !xiIds.has(p.id)));
-        } catch (e) {
-          console.error("Failed to load preset", e);
-          setPlayingXI([]);
-          setImpactPlayer(null);
-          setBench(team.squad);
-        }
-      } else {
+    if (teamId && !IPL_TEAMS.some((t) => t.id === teamId)) {
+      navigate('/team/csk', { replace: true });
+      return;
+    }
+
+    const presetId = searchParams.get('preset');
+    const raw = presetId
+      ? localStorage.getItem(savedPresetKey(presetId))
+      : localStorage.getItem(teamDraftKey(team.id));
+
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as Partial<SavedPreset>;
+        const validIds = new Map(team.squad.map((p) => [p.id, p]));
+        const restoredXI = (parsed.playingXI ?? [])
+          .map((p) => validIds.get(p.id))
+          .filter((p): p is Player => Boolean(p));
+        const restoredImpact = parsed.impactPlayer
+          ? (validIds.get(parsed.impactPlayer.id) ?? null)
+          : null;
+        setPlayingXI(restoredXI);
+        setImpactPlayer(restoredImpact);
+      } catch {
         setPlayingXI([]);
         setImpactPlayer(null);
-        setBench(team.squad);
       }
-      setRoleFilter('ALL');
     } else {
-      navigate('/');
+      setPlayingXI([]);
+      setImpactPlayer(null);
     }
-  }, [teamId, navigate, searchParams]);
 
-  const handleTeamChange = (newTeamId: string) => {
-    navigate(`/team/${newTeamId}`);
-  };
+    setRoleFilter('ALL');
+    setBenchSearch('');
+  }, [teamId, team, searchParams, navigate]);
 
-  const showNotification = (message: string, type: 'error' | 'success') => {
-    setNotification({ message, type });
-    setTimeout(() => setNotification(null), 3000);
-  };
+  // Auto-save working draft cleanly
+  useEffect(() => {
+    const draft = { teamId: team.id, playingXI, impactPlayer };
+    try {
+      localStorage.setItem(teamDraftKey(team.id), JSON.stringify(draft));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [team.id, playingXI, impactPlayer]);
 
-  const overseasCount = playingXI.filter(p => p.isOverseas).length;
-  const wkCount = playingXI.filter(p => p.role === 'WK').length;
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const selectedIds = useMemo(() => {
+    const set = new Set(playingXI.map((p) => p.id));
+    if (impactPlayer) set.add(impactPlayer.id);
+    return set;
+  }, [playingXI, impactPlayer]);
+
+  const bench = useMemo(
+    () => team.squad.filter((p) => !selectedIds.has(p.id)),
+    [team.squad, selectedIds]
+  );
+
+  const filteredBench = useMemo(() => {
+    const q = benchSearch.trim().toLowerCase();
+    return bench.filter((p) => {
+      if (roleFilter !== 'ALL' && p.role !== roleFilter) return false;
+      if (q && !p.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [bench, roleFilter, benchSearch]);
+
+  const overseasCount = useMemo(
+    () => playingXI.filter((p) => p.isOverseas).length,
+    [playingXI]
+  );
+
+  const wkCount = useMemo(
+    () => playingXI.filter((p) => p.role === 'WK').length,
+    [playingXI]
+  );
+
+  const xiValueCr = useMemo(
+    () =>
+      playingXI.reduce((sum, p) => sum + p.priceCr, 0) +
+      (impactPlayer ? impactPlayer.priceCr : 0),
+    [playingXI, impactPlayer]
+  );
 
   const addToXI = (player: Player) => {
     if (playingXI.length >= 11 && impactPlayer) {
-      return showNotification("Team is full! (11 Starting + 1 Impact)", "error");
+      notify('Squad full (11 Playing XI + 1 Impact Player).', 'error');
+      return;
     }
-    
+
     if (playingXI.length >= 11) {
-      // Add as impact player
       if (overseasCount === 4 && player.isOverseas) {
-        return showNotification("Impact Player must be Indian if 4 overseas players are in the XI.", "error");
+        notify('Impact Player must be Indian when 4 overseas players are in the XI.', 'error');
+        return;
       }
       setImpactPlayer(player);
-      setBench(bench.filter(p => p.id !== player.id));
       return;
     }
 
     if (player.isOverseas) {
       if (overseasCount >= 4) {
-        return showNotification("Only 4 overseas players allowed in Playing XI!", "error");
+        notify('Maximum 4 overseas players allowed in the Playing XI.', 'error');
+        return;
       }
       if (overseasCount === 3 && impactPlayer?.isOverseas) {
-        return showNotification("Cannot add 4th overseas player because Impact Player is also overseas.", "error");
+        notify('Remove the overseas Impact Player before adding a 4th overseas starter.', 'error');
+        return;
       }
     }
-    setPlayingXI([...playingXI, player]);
-    setBench(bench.filter(p => p.id !== player.id));
+
+    setPlayingXI((prev) => [...prev, player]);
   };
 
   const removeFromXI = (player: Player) => {
-    setPlayingXI(playingXI.filter(p => p.id !== player.id));
-    setBench([...bench, player]);
+    setPlayingXI((prev) => prev.filter((p) => p.id !== player.id));
   };
 
-  const removeImpact = () => {
-    if (impactPlayer) {
-      setBench([...bench, impactPlayer]);
-      setImpactPlayer(null);
-    }
-  };
-
-  const clearSelections = () => {
+  const clearXI = () => {
     setPlayingXI([]);
     setImpactPlayer(null);
-    setBench(selectedTeam.squad);
-    showNotification("Selections cleared", "success");
+    notify('Cleared Playing XI and Impact Player.', 'success');
+  };
+
+  const autoFillTopXI = () => {
+    const picked: Player[] = [];
+    let os = 0;
+
+    // Guarantee at least one WK first
+    const wk = team.squad.find((p) => p.role === 'WK' && (!p.isOverseas || os < 4));
+    if (wk) {
+      picked.push(wk);
+      if (wk.isOverseas) os += 1;
+    }
+
+    for (const p of team.squad) {
+      if (picked.length >= 11) break;
+      if (picked.some((x) => x.id === p.id)) continue;
+      if (p.isOverseas && os >= 4) continue;
+      picked.push(p);
+      if (p.isOverseas) os += 1;
+    }
+
+    const remaining = team.squad.find(
+      (p) => !picked.some((x) => x.id === p.id) && (os < 4 || !p.isOverseas)
+    );
+
+    setPlayingXI(picked);
+    setImpactPlayer(remaining ?? null);
+    notify(`Auto-filled ${team.shortName} XI by highest auction value.`, 'success');
   };
 
   const savePreset = () => {
-    const preset = {
-      teamId: selectedTeam.id,
-      playingXI,
-      impactPlayer
-    };
-    localStorage.setItem(`ipl2026_preset_${selectedTeam.id}`, JSON.stringify(preset));
+    if (playingXI.length === 0) {
+      notify('Add at least one player before saving a preset.', 'error');
+      return;
+    }
 
-    const savedPreset: SavedPreset = {
-      id: `${selectedTeam.id}_${Date.now()}`,
-      teamId: selectedTeam.id,
-      teamShortName: selectedTeam.shortName,
+    const preset: SavedPreset = {
+      id: `${team.id}_${Date.now()}`,
+      teamId: team.id,
+      teamShortName: team.shortName,
       savedAt: Date.now(),
       playingXI,
       impactPlayer,
     };
 
-    // Store single-preset blob
-    localStorage.setItem(savedPresetKey(savedPreset.id), JSON.stringify(savedPreset));
-    // Index for listing
-    const indexRaw = localStorage.getItem(SAVED_PRESETS_INDEX_KEY);
-    const index: string[] = indexRaw ? JSON.parse(indexRaw) : [];
-    index.unshift(savedPreset.id);
-    localStorage.setItem(SAVED_PRESETS_INDEX_KEY, JSON.stringify(Array.from(new Set(index)).slice(0, 200)));
-
-    // Download JSON to local directory (user chooses location via browser)
-    downloadTextFile(
-      `ipl-labs_${selectedTeam.shortName}_${new Date(savedPreset.savedAt).toISOString().replace(/[:.]/g, '-')}.json`,
-      JSON.stringify(savedPreset, null, 2),
-      'application/json'
-    );
-
-    showNotification("Team preset saved (and downloaded)!", "success");
-  };
-
-  const logoForUi = useMemo(
-    () => makeTeamLogoSvgDataUrl(selectedTeam.shortName, selectedTeam.color, selectedTeam.secondaryColor),
-    [selectedTeam.shortName, selectedTeam.color, selectedTeam.secondaryColor]
-  );
-
-  const prepareExportNode = () => {
-    if (!pitchRef.current) return null;
-
-    // Create a detached clone so we can safely replace external images (CORS-safe export).
-    const clone = pitchRef.current.cloneNode(true) as HTMLDivElement;
-
-    // Replace all images with safe, same-origin data URLs.
-    const imgs = Array.from(clone.querySelectorAll('img'));
-    for (const img of imgs) {
-      const alt = (img.getAttribute('alt') || '').trim();
-      if (alt === selectedTeam.name || alt === 'Watermark' || alt === '') {
-        img.setAttribute('src', logoForUi);
-        continue;
-      }
-      img.setAttribute('src', getPlayerImage(alt || 'Player'));
-    }
-
-    const stage = document.createElement('div');
-    stage.style.position = 'fixed';
-    stage.style.left = '-10000px';
-    stage.style.top = '0';
-    stage.style.width = `${pitchRef.current.getBoundingClientRect().width}px`;
-    stage.style.zIndex = '-1';
-    stage.appendChild(clone);
-    document.body.appendChild(stage);
-    exportStageRef.current = stage;
-    return clone;
-  };
-
-  const cleanupExportStage = () => {
-    if (exportStageRef.current) {
-      exportStageRef.current.remove();
-      exportStageRef.current = null;
+    try {
+      localStorage.setItem(savedPresetKey(preset.id), JSON.stringify(preset));
+      const rawIndex = localStorage.getItem(SAVED_PRESETS_INDEX_KEY);
+      const index: string[] = rawIndex ? JSON.parse(rawIndex) : [];
+      index.unshift(preset.id);
+      localStorage.setItem(
+        SAVED_PRESETS_INDEX_KEY,
+        JSON.stringify(Array.from(new Set(index)).slice(0, 100))
+      );
+      downloadTextFile(
+        `ipl2027_${team.shortName}_${new Date(preset.savedAt).toISOString().slice(0, 10)}.json`,
+        JSON.stringify(preset, null, 2),
+        'application/json'
+      );
+      notify('Preset saved & downloaded as JSON.', 'success');
+    } catch {
+      notify('Failed to save preset.', 'error');
     }
   };
 
   const exportImage = async () => {
+    if (!pitchRef.current || exporting) return;
+    setExporting(true);
     try {
-      const node = prepareExportNode();
-      if (!node) return;
-
-      const canvas = await html2canvas(node, {
-        backgroundColor: '#14532d', // green-900 to match pitch
+      const canvas = await html2canvas(pitchRef.current, {
+        backgroundColor: '#0a3320',
         scale: 2,
+        logging: false,
         useCORS: true,
-        allowTaint: false,
       });
-
-      const image = canvas.toDataURL("image/jpeg", 0.92);
       const link = document.createElement('a');
-      link.href = image;
-      link.download = `IPL Labs team ${selectedTeam.shortName}.jpg`;
+      link.href = canvas.toDataURL('image/png');
+      link.download = `IPL_2027_${team.shortName}_XI.png`;
       link.click();
-      showNotification("Image exported successfully!", "success");
-    } catch (err) {
-      console.error(err);
-      showNotification("Failed to export image", "error");
+      notify('Exported Playing XI image.', 'success');
+    } catch {
+      notify('Could not export image.', 'error');
     } finally {
-      cleanupExportStage();
-    }
-  };
-
-  const handleDragEnd = (event: any) => {
-    const { active, over } = event;
-    
-    if (active.id !== over.id) {
-      setPlayingXI((items) => {
-        const oldIndex = items.findIndex(item => item.id === active.id);
-        const newIndex = items.findIndex(item => item.id === over.id);
-        
-        return arrayMove(items, oldIndex, newIndex);
-      });
+      setExporting(false);
     }
   };
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: {
-        distance: 5,
-      },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  const filteredBench = bench.filter(p => roleFilter === 'ALL' || p.role === roleFilter);
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
 
-  const isDark = theme === 'dark';
+    setPlayingXI((items) => {
+      const oldIndex = items.findIndex((i) => i.id === active.id);
+      const newIndex = items.findIndex((i) => i.id === over.id);
+      if (oldIndex === -1 || newIndex === -1) return items;
+      return arrayMove(items, oldIndex, newIndex);
+    });
+  };
 
   return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={closestCenter}
-      onDragEnd={handleDragEnd}
-    >
-      <div
-        className={`min-h-screen transition-colors duration-500 font-sans ${
-          isDark
-            ? 'bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 text-slate-100'
-            : 'bg-gradient-to-br from-sky-50 via-slate-100 to-slate-200 text-slate-900'
-        }`}
-      >
+    <div className="min-h-screen bg-[#050a24] text-slate-100">
       {/* Notification Toast */}
-      <AnimatePresence>
-        {notification && (
-          <motion.div 
-            initial={{ opacity: 0, y: -50 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -50 }}
-            className={`fixed top-4 right-4 z-50 flex items-center gap-2 px-4 py-3 rounded-lg shadow-2xl font-inter ${
-              notification.type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
-            }`}
-          >
-            {notification.type === 'error' ? <AlertCircle size={20} /> : <CheckCircle2 size={20} />}
-            <span className="font-semibold tracking-wide">{notification.message}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed top-16 right-4 z-50 flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-bold shadow-2xl ${
+            toast.type === 'error'
+              ? 'bg-red-600 text-white'
+              : 'bg-emerald-600 text-white'
+          }`}
+        >
+          {toast.type === 'error' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+          <span>{toast.message}</span>
+        </div>
+      )}
 
-      {/* Stadium lighting backdrop */}
-      <div className="pointer-events-none fixed inset-0 opacity-40 mix-blend-screen">
-        <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[1200px] h-[1200px] bg-gradient-radial from-emerald-500/35 via-transparent to-transparent blur-3xl" />
-        <div className="absolute top-0 left-0 w-72 h-72 bg-gradient-conic from-sky-500/35 via-transparent to-transparent blur-3xl" />
-        <div className="absolute bottom-0 right-0 w-72 h-72 bg-gradient-conic from-violet-500/35 via-transparent to-transparent blur-3xl" />
-      </div>
-
-      <div className="relative max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
-        {/* Header */}
-        <header className="flex flex-col md:flex-row justify-between items-center mb-8 gap-4 border-b border-slate-700/30 pb-6">
-          <motion.div 
-            initial={{ x: -20, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            className="flex items-center gap-4"
-          >
-            <button
-              onClick={() => navigate('/')}
-              className={`p-3 rounded-full transition-all duration-300 mr-2 border ${
-                isDark
-                  ? 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white'
-                  : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-200 hover:text-slate-900 shadow-sm'
-              }`}
-              title="Back to Home"
-            >
-              <ArrowLeft size={24} />
-            </button>
-            <div
-              className="w-16 h-16 rounded-full flex items-center justify-center shadow-xl p-2 bg-slate-950"
-              style={{ border: `3px solid ${selectedTeam.color}` }}
-            >
-              <img
-                crossOrigin="anonymous"
-                src={selectedTeam.logoUrl}
-                alt={selectedTeam.name}
-                className="w-full h-full object-contain drop-shadow-[0_0_18px_rgba(0,0,0,0.7)]"
-                onError={(e) => {
-                  e.currentTarget.src = logoForUi;
-                }}
+      {/* Compact Teal Team Header */}
+      <section className="border-b border-white/10 bg-gradient-to-r from-[#1189a0] via-[#1aa2b8] to-[#0f6e8a]">
+        <div className="mx-auto max-w-[1380px] px-4 py-5 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-3.5">
+              <TeamBadge
+                shortName={team.shortName}
+                color={team.color}
+                secondaryColor={team.secondaryColor}
+                size={46}
               />
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+                  {team.name}{' '}
+                  <span className="text-[#f5c542]">Squad Lab</span>
+                </h1>
+                <p className="text-xs font-medium text-white/85">
+                  Drag to reorder batting order · 11 starters + 1 Impact Player · Auto-saved locally
+                </p>
+              </div>
             </div>
-            <div>
-              <h1
-                className="text-3xl md:text-5xl font-black uppercase tracking-tight leading-tight"
-                style={{ color: isDark ? selectedTeam.color : selectedTeam.secondaryColor }}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={autoFillTopXI}
+                className="rounded-xl bg-[#071133]/80 px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#071133]"
               >
-                {selectedTeam.shortName}{' '}
-                <span className={isDark ? "text-slate-200" : "text-slate-900"} style={{ textShadow: isDark ? '0 0 20px rgba(15,23,42,0.9)' : 'none' }}>
-                  Labs
-                </span>
-              </h1>
-              <p className="text-sm sm:text-base opacity-80 font-inter tracking-[0.18em] uppercase font-semibold">
-                Craft your ultimate {selectedTeam.shortName} XI · Impact era
-              </p>
+                Auto-Fill XI
+              </button>
+              <button
+                type="button"
+                onClick={savePreset}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#f5c542] px-4 py-2 text-xs font-extrabold text-[#0b1330] transition-colors hover:bg-[#ffd45c]"
+              >
+                <Save size={15} />
+                <span>Save Preset</span>
+              </button>
+              <button
+                type="button"
+                onClick={exportImage}
+                disabled={exporting}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-extrabold text-[#0b1330] transition-colors hover:bg-slate-100 disabled:opacity-60"
+              >
+                <Download size={15} />
+                <span>{exporting ? 'Exporting...' : 'Export PNG'}</span>
+              </button>
             </div>
-          </motion.div>
-          
-          <motion.div 
-            initial={{ x: 20, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            className="flex flex-wrap items-center gap-3 font-inter"
-          >
-            <select
-              value={selectedTeam.id}
-              onChange={(e) => handleTeamChange(e.target.value)}
-              className={`px-4 py-2.5 rounded-xl font-bold border outline-none transition-colors uppercase tracking-wider ${
-                isDark
-                  ? 'bg-slate-950/70 border-slate-700 text-white focus:border-emerald-400'
-                  : 'bg-white border-slate-300 text-slate-900 focus:border-sky-500'
-              }`}
-            >
-              {IPL_TEAMS.map((team) => (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                </option>
-              ))}
-            </select>
+          </div>
+        </div>
+      </section>
 
-            <button
-              onClick={toggleTheme}
-              className={`p-3 rounded-xl transition-colors shadow-md border ${
-                isDark
-                  ? 'bg-slate-950/70 hover:bg-slate-900 text-yellow-400 border-slate-700'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-              }`}
-              title="Toggle Theme"
-            >
-              {isDark ? <Sun size={20} /> : <Moon size={20} />}
-            </button>
+      <main className="mx-auto max-w-[1380px] space-y-5 px-4 py-5 sm:px-6 lg:px-8">
+        {/* Team Switcher Pill Bar */}
+        <TeamPillBar
+          teams={IPL_TEAMS}
+          selectedTeamId={team.id}
+          onSelect={(id) => navigate(`/team/${id}`)}
+        />
 
-            <button
-              onClick={savePreset}
-              className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 text-white px-5 py-3 rounded-xl hover:from-emerald-400 hover:to-sky-400 transition-colors font-bold shadow-lg uppercase tracking-wider"
-            >
-              <Save size={18} /> <span className="hidden sm:inline">Save Preset</span>
-            </button>
-          </motion.div>
-        </header>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          {/* Left: Bench/Squad List */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className={`lg:col-span-4 rounded-3xl p-4 sm:p-5 border shadow-xl flex flex-col h-[600px] lg:h-[850px] ${
-              isDark
-                ? 'bg-slate-950/80 border-slate-800/80'
-                : 'bg-white/95 border-slate-200 backdrop-blur-sm'
-            }`}
-          >
-            <div className="flex justify-between items-center mb-5">
-              <h2 className="font-bold text-2xl flex items-center gap-2 uppercase tracking-wide">
-                <Users size={24} className="text-emerald-500" />
-                Squad Bench <span className="text-slate-400">({bench.length})</span>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left: Bench Panel */}
+          <aside className="flex h-[520px] flex-col overflow-hidden rounded-2xl border border-[#1e2b58] bg-[#0e1636] lg:col-span-4 lg:h-[760px]">
+            <div className="flex items-center justify-between border-b border-[#1e2b58] px-4 py-3.5">
+              <h2 className="flex items-center gap-2 text-sm font-extrabold text-white">
+                <Users size={17} className="text-[#22b8cf]" />
+                <span>Squad Bench</span>
+                <span className="rounded-full bg-[#1a254d] px-2 py-0.5 text-xs tabular-nums text-slate-300">
+                  {bench.length}
+                </span>
               </h2>
               <button
-                onClick={clearSelections}
-                className="text-red-500 text-sm flex items-center gap-1 hover:bg-red-500/10 px-3 py-1.5 rounded-lg transition-colors font-bold uppercase tracking-wider"
+                type="button"
+                onClick={clearXI}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold text-rose-300 transition-colors hover:bg-rose-500/15 hover:text-rose-200"
               >
-                 <Trash2 size={16}/> Clear XI
+                <RotateCcw size={13} />
+                <span>Clear</span>
               </button>
             </div>
 
-            {/* Filters */}
-            <div className="flex gap-2 mb-4 overflow-x-auto pb-2 scrollbar-hide font-inter">
-              {['ALL', 'BAT', 'BOWL', 'AR', 'WK'].map((role) => (
-                <button
-                  key={role}
-                  onClick={() => setRoleFilter(role as Role | 'ALL')}
-                  className={`px-4 py-2 rounded-full text-sm font-bold transition-all whitespace-nowrap uppercase tracking-wider ${
-                    roleFilter === role
-                      ? 'bg-gradient-to-r from-emerald-500 to-sky-500 text-white shadow-md scale-105'
-                      : isDark
-                        ? 'bg-slate-900 text-slate-300 hover:bg-slate-800'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {role}
-                </button>
-              ))}
-            </div>
-            
-            <div className="space-y-3 overflow-y-auto flex-1 pr-2 custom-scrollbar">
-              <AnimatePresence>
-                {filteredBench.length === 0 ? (
-                  <motion.div 
-                    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                    className="flex flex-col items-center justify-center h-40 text-slate-500 opacity-70"
-                  >
-                    <Users size={40} className="mb-3" />
-                    <p className="font-inter font-medium uppercase tracking-widest">No players found</p>
-                  </motion.div>
-                ) : (
-                  filteredBench.map((player) => (
-                    <motion.div 
-                      layout
-                      initial={{ opacity: 0, scale: 0.9 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.9 }}
-                      key={player.id}
-                      className={`flex justify-between items-center p-3 rounded-2xl transition-all border ${
-                        isDark
-                          ? 'bg-slate-900/60 border-slate-800 hover:border-emerald-500/70 hover:bg-slate-900'
-                          : 'bg-slate-50 border-slate-200 hover:border-sky-400 hover:bg-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-800 border border-white/10 shrink-0">
-                          <img
-                            crossOrigin="anonymous"
-                            src={getPlayerImage(player.name, player.imageId)}
-                            alt={player.name}
-                            onError={(e) => handleImageError(e, player.name)}
-                            className="w-full h-full object-cover object-top"
-                          />
-                        </div>
-                        <div>
-                          <p className="font-bold text-lg leading-tight flex items-center gap-1.5 uppercase tracking-wide">
-                            {player.name}{' '}
-                            {player.isOverseas && (
-                              <span title="Overseas Player" className="text-sm">
-                                ✈️
-                              </span>
-                            )}
-                          </p>
-                          <span
-                            className={`text-[11px] px-2 py-0.5 rounded uppercase font-black tracking-widest mt-1 inline-block ${
-                              player.role === 'BAT'
-                                ? 'bg-sky-500/20 text-sky-400'
-                                : player.role === 'BOWL'
-                                  ? 'bg-rose-500/20 text-rose-400'
-                                  : player.role === 'AR'
-                                    ? 'bg-violet-500/20 text-violet-400'
-                                    : 'bg-emerald-500/20 text-emerald-400'
-                            }`}
-                          >
-                            {player.role}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => addToXI(player)}
-                          title="Add to XI"
-                          className={`p-2.5 rounded-xl transition-colors border ${
-                            isDark
-                              ? 'bg-slate-900 border-emerald-500/60 text-emerald-300 hover:bg-emerald-500 hover:text-white'
-                              : 'bg-white border-emerald-400/60 text-emerald-600 hover:bg-emerald-500 hover:text-white'
-                          }`}
-                        >
-                          <UserPlus size={18} />
-                        </button>
-                      </div>
-                    </motion.div>
-                  ))
-                )}
-              </AnimatePresence>
-            </div>
-          </motion.div>
-
-          {/* Right: Pitch View / XI Details */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="lg:col-span-8 flex flex-col gap-4"
-          >
-            {/* Status Bar */}
-            <div
-              className={`grid grid-cols-2 sm:grid-cols-4 gap-4 p-5 rounded-3xl border shadow-xl ${
-                isDark
-                  ? 'bg-slate-950/80 border-slate-800/80'
-                  : 'bg-white/95 border-slate-200 backdrop-blur-sm'
-              }`}
-            >
-              <div className="flex flex-col">
-                <span className="text-sm uppercase font-bold opacity-60 mb-1 tracking-widest">Players</span>
-                <span className={`text-3xl font-black ${playingXI.length === 11 ? 'text-emerald-500' : ''}`}>
-                  {playingXI.length} <span className="text-lg opacity-50 font-semibold">/ 11</span>
-                </span>
-              </div>
-              <div className="flex flex-col">
-                <span className="text-sm uppercase font-bold opacity-60 mb-1 tracking-widest">Overseas</span>
-                <span className={`text-3xl font-black ${overseasCount > 4 ? 'text-red-500' : overseasCount === 4 ? 'text-orange-500' : ''}`}>
-                  {overseasCount} <span className="text-lg opacity-50 font-semibold">/ 4</span>
-                </span>
-              </div>
-              <div className="flex flex-col">
-                <span className="text-sm uppercase font-bold opacity-60 mb-1 tracking-widest">
-                  Wicket Keepers
-                </span>
-                <span className={`text-3xl font-black ${wkCount === 0 && playingXI.length > 0 ? 'text-red-500' : wkCount > 0 ? 'text-emerald-500' : ''}`}>
-                  {wkCount} <span className="text-lg opacity-50 font-semibold">min 1</span>
-                </span>
-              </div>
-              <div className="flex flex-col justify-center items-end">
-                <button
-                  onClick={exportImage}
-                  className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-sky-500 text-white px-6 py-3 rounded-xl hover:from-emerald-400 hover:to-sky-400 transition-colors font-bold text-lg w-full justify-center shadow-lg uppercase tracking-wider"
-                >
-                  <Download size={20} /> Export
-                </button>
-              </div>
-            </div>
-
-            {/* Pitch Area */}
-            <div
-              ref={pitchRef}
-              className="bg-gradient-to-b from-emerald-800 to-emerald-950 rounded-[2.5rem] p-4 sm:p-6 relative shadow-2xl overflow-hidden min-h-[600px] lg:min-h-[700px] flex flex-col border-[8px] border-emerald-700/60"
-            >
-              {/* Pitch Pattern Overlay */}
-              <div
-                className="absolute inset-0 opacity-15 pointer-events-none"
-                style={{
-                  backgroundImage:
-                    'repeating-linear-gradient(0deg, transparent, transparent 40px, rgba(255,255,255,0.08) 41px), repeating-linear-gradient(90deg, transparent, transparent 40px, rgba(255,255,255,0.04) 41px)',
-                }}
-              ></div>
-
-              {/* Inner Circle (30 yard) */}
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[85%] h-[65%] border-2 border-emerald-200/40 rounded-[100%] pointer-events-none shadow-[0_0_40px_rgba(16,185,129,0.4)]" />
-
-              {/* Pitch Rectangle */}
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-28 h-72 bg-[#facc6b]/10 border-2 border-amber-200/60 pointer-events-none rounded-sm shadow-[0_0_35px_rgba(234,179,8,0.4)]" />
-
-              {/* Team Branding Watermark */}
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-[0.045] pointer-events-none w-[420px] h-[420px] grayscale">
-                <img
-                  crossOrigin="anonymous"
-                  src={selectedTeam.logoUrl}
-                  alt="Watermark"
-                  className="w-full h-full object-contain"
-                  onError={(e) => {
-                    e.currentTarget.src = logoForUi;
-                  }}
+            <div className="space-y-2.5 border-b border-[#1e2b58] bg-[#0b122d] p-3">
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="search"
+                  value={benchSearch}
+                  onChange={(e) => setBenchSearch(e.target.value)}
+                  placeholder="Search squad..."
+                  className="w-full rounded-lg border border-[#223060] bg-[#141f47] py-1.5 pl-8 pr-3 text-xs text-white placeholder-slate-400 focus:border-[#22b8cf] focus:outline-none"
                 />
               </div>
 
-              {/* Title inside pitch for export */}
-              <div className="absolute top-6 left-6 z-20 flex items-center gap-3">
-                <div className="w-12 h-12 bg-black/20 rounded-full p-1 border border-white/20 backdrop-blur-sm">
-                  <img
-                    crossOrigin="anonymous"
-                    src={selectedTeam.logoUrl}
-                    alt={selectedTeam.name}
-                    className="w-full h-full object-contain drop-shadow-lg"
-                    onError={(e) => {
-                      e.currentTarget.src = logoForUi;
-                    }}
-                  />
-                </div>
-                <div>
-                  <h2
-                    className="text-white font-black text-3xl uppercase tracking-tighter drop-shadow-lg"
-                    style={{ textShadow: `2px 2px 0 ${selectedTeam.color}` }}
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+                {ROLE_FILTERS.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setRoleFilter(r.id)}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                      roleFilter === r.id
+                        ? 'bg-white text-[#0b1330]'
+                        : 'bg-[#141f47] text-slate-300 hover:bg-[#1d2c5e] hover:text-white'
+                    }`}
                   >
-                    {selectedTeam.shortName}{' '}
-                    <span className="text-emerald-400" style={{ textShadow: 'none' }}>
-                      XI
-                    </span>
-                  </h2>
-                  <p className="text-white/80 text-sm font-bold tracking-widest uppercase mt-0.5">
-                    IPL 2026 · Tactics View
-                  </p>
-                </div>
+                    {r.label}
+                  </button>
+                ))}
               </div>
+            </div>
 
-              {/* Player Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 z-10 relative mt-32">
-                <SortableContext items={playingXI.map((p) => p.id)} strategy={rectSortingStrategy}>
-                  {playingXI.map((player, index) => (
-                    <SortablePlayer 
-                      key={player.id} 
-                      player={player} 
-                      index={index} 
-                      onRemove={removeFromXI} 
-                    />
-                  ))}
-                </SortableContext>
-                
-                {/* Empty Slots */}
-                {playingXI.length < 11 &&
-                  Array(11 - playingXI.length)
-                    .fill(0)
-                    .map((_, i) => (
-                      <div
-                        key={`empty-${i}`}
-                        className="border-2 border-dashed border-white/20 bg-black/10 rounded-2xl p-3 flex flex-col items-center justify-center opacity-60 min-h-[140px]"
-                      >
-                        <div className="w-12 h-12 rounded-full border-2 border-dashed border-white/20 flex items-center justify-center mb-3">
-                          <span className="text-white/40 text-lg font-black">
-                            {playingXI.length + i + 1}
+            <div className="custom-scrollbar flex-1 space-y-2 overflow-y-auto p-3">
+              {filteredBench.length === 0 ? (
+                <div className="flex h-32 flex-col items-center justify-center text-xs text-slate-400">
+                  No remaining players match this filter.
+                </div>
+              ) : (
+                filteredBench.map((player) => (
+                  <div
+                    key={player.id}
+                    className="flex items-center justify-between gap-2.5 rounded-xl border border-[#1a254d] bg-[#111b40] p-2.5 transition-colors hover:border-[#2b3f7d] hover:bg-[#152250]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <PlayerAvatar name={player.name} role={player.role} size="sm" />
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1.5 truncate text-xs font-bold text-white">
+                          <span className="truncate">{player.name}</span>
+                          {player.isOverseas && (
+                            <Plane
+                              size={11}
+                              className="shrink-0 text-[#38bdf8] rotate-12"
+                              aria-label="Overseas"
+                            />
+                          )}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${ROLE_PILL_CLASSES[player.role]}`}
+                          >
+                            {player.role}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_BADGE_CLASSES[player.status]}`}
+                          >
+                            {player.status}
+                          </span>
+                          <span className="text-[11px] font-bold tabular-nums text-slate-300">
+                            {player.priceDisplay}
                           </span>
                         </div>
-                        <span className="text-xs font-black text-white/40 uppercase tracking-widest">
-                          Empty Slot
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => addToXI(player)}
+                      title={playingXI.length >= 11 ? 'Set as Impact Player' : 'Add to XI'}
+                      aria-label={`Add ${player.name}`}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-400/40 bg-emerald-500/15 text-emerald-300 transition-colors hover:bg-emerald-500 hover:text-[#04241a]"
+                    >
+                      <Plus size={16} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+
+          {/* Right: KPI Strip + Pitch Canvas */}
+          <section className="flex flex-col gap-4 lg:col-span-8">
+            {/* Live XI Stats Bar */}
+            <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[#1e2b58] bg-[#0e1636] p-4 sm:grid-cols-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Playing XI
+                </p>
+                <p className="mt-0.5 text-xl font-black tabular-nums text-white">
+                  {playingXI.length}
+                  <span className="text-sm font-semibold text-slate-400"> / 11</span>
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Overseas
+                </p>
+                <p
+                  className={`mt-0.5 text-xl font-black tabular-nums ${
+                    overseasCount >= 4 ? 'text-[#f5c542]' : 'text-white'
+                  }`}
+                >
+                  {overseasCount}
+                  <span className="text-sm font-semibold text-slate-400"> / 4</span>
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Keepers
+                </p>
+                <p
+                  className={`mt-0.5 text-xl font-black tabular-nums ${
+                    playingXI.length === 11 && wkCount === 0
+                      ? 'text-rose-400'
+                      : 'text-emerald-400'
+                  }`}
+                >
+                  {wkCount}
+                  <span className="text-sm font-semibold text-slate-400"> min 1</span>
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  XI + Impact Value
+                </p>
+                <p className="mt-0.5 text-xl font-black tabular-nums text-[#38bdf8]">
+                  {formatCr(xiValueCr)}
+                </p>
+              </div>
+            </div>
+
+            {playingXI.length === 11 && wkCount === 0 && (
+              <div className="flex items-center gap-2.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-semibold text-rose-200">
+                <AlertCircle size={16} className="shrink-0" />
+                <span>Your Playing XI does not have a wicketkeeper yet. Consider adding one.</span>
+              </div>
+            )}
+
+            {/* Pitch Canvas */}
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+            >
+              <div
+                ref={pitchRef}
+                className="pitch-surface relative flex min-h-[580px] flex-col overflow-hidden rounded-2xl border border-emerald-500/30 p-5 shadow-2xl"
+              >
+                {/* Crisp inner 30-yard circle & pitch strip */}
+                <div className="pointer-events-none absolute top-1/2 left-1/2 h-[68%] w-[82%] -translate-x-1/2 -translate-y-1/2 rounded-[100%] border border-emerald-200/25" />
+                <div className="pointer-events-none absolute top-1/2 left-1/2 h-64 w-24 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-amber-200/30 bg-[#e6c97a]/10" />
+
+                {/* Pitch header */}
+                <div className="relative z-10 mb-5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <TeamBadge
+                      shortName={team.shortName}
+                      color={team.color}
+                      secondaryColor={team.secondaryColor}
+                      size={40}
+                    />
+                    <div>
+                      <h2 className="text-xl font-black tracking-tight text-white">
+                        {team.shortName} <span className="text-[#f5c542]">XI</span>
+                      </h2>
+                      <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-100/80">
+                        TATA IPL 2027 · Tactics View
+                      </p>
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-white/15 bg-black/25 px-3 py-1 text-xs font-bold tabular-nums text-white">
+                    {formatCr(xiValueCr)}
+                  </span>
+                </div>
+
+                {/* Sortable XI Grid */}
+                <div className="relative z-10 grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                  <SortableContext
+                    items={playingXI.map((p) => p.id)}
+                    strategy={rectSortingStrategy}
+                  >
+                    {playingXI.map((player, index) => (
+                      <SortablePlayerCard
+                        key={player.id}
+                        player={player}
+                        index={index}
+                        onRemove={removeFromXI}
+                      />
+                    ))}
+                  </SortableContext>
+
+                  {playingXI.length < 11 &&
+                    Array.from({ length: 11 - playingXI.length }).map((_, i) => (
+                      <div
+                        key={`empty-${i}`}
+                        className="flex min-h-[132px] flex-col items-center justify-center rounded-xl border border-dashed border-white/25 bg-black/15 p-3 text-center"
+                      >
+                        <span className="mb-1.5 flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-white/30 text-sm font-black tabular-nums text-white/50">
+                          {playingXI.length + i + 1}
+                        </span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-white/45">
+                          Open Slot
                         </span>
                       </div>
                     ))}
 
-                {/* Impact Player = 12th slot */}
-                <AnimatePresence mode="wait">
+                  {/* 12th Impact Player Slot */}
                   {impactPlayer ? (
-                    <motion.div
-                      key="impact-filled"
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      className="bg-gradient-to-br from-orange-500/90 to-amber-500/90 backdrop-blur-md p-3 rounded-2xl border-2 border-orange-300/70 shadow-2xl flex flex-col items-center group relative overflow-hidden cursor-pointer"
-                      onClick={removeImpact}
+                    <div
+                      onClick={() => setImpactPlayer(null)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setImpactPlayer(null);
+                        }
+                      }}
                       title="Click to remove Impact Player"
+                      className="group relative flex min-h-[132px] flex-col items-center justify-center rounded-xl border-2 border-[#f5c542] bg-[#5c3208]/90 p-3 text-center transition-colors hover:bg-[#703d0a]"
                     >
-                      <div className="absolute inset-0 bg-gradient-to-b from-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                      <div className="absolute top-2 left-2 bg-orange-950/60 text-orange-100 px-2 py-1 rounded-full text-[10px] font-black tracking-widest uppercase border border-white/20">
-                        Impact (12)
+                      <span className="absolute top-1.5 left-1.5 rounded bg-[#f5c542] px-1.5 py-0.5 text-[9px] font-black uppercase text-[#0b1330]">
+                        Impact
+                      </span>
+                      <span className="absolute top-1.5 right-1.5 rounded-full bg-red-600/85 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                        <Trash2 size={11} />
+                      </span>
+                      <div className="mb-1.5 mt-3">
+                        <PlayerAvatar name={impactPlayer.name} role={impactPlayer.role} size="md" />
                       </div>
-                      <div className="absolute top-2 right-2 bg-red-500 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg">
-                        <Trash2 size={14} />
-                      </div>
-                      <div className="relative w-16 h-16 mb-3 mt-4">
-                        <div className="w-full h-full rounded-full overflow-hidden bg-orange-900 border-2 border-white/30 shadow-inner">
-                          <img
-                            crossOrigin="anonymous"
-                            src={getPlayerImage(impactPlayer.name, impactPlayer.imageId)}
-                            alt={impactPlayer.name}
-                            onError={(e) => handleImageError(e, impactPlayer.name)}
-                            className="w-full h-full object-cover object-top"
-                          />
-                        </div>
-                        <div className="absolute -bottom-2 -right-2 w-6 h-6 bg-orange-700 rounded-full flex items-center justify-center font-black text-xs text-white shadow-lg border border-white/20">
-                          12
-                        </div>
-                      </div>
-                      <p className="font-bold text-sm truncate w-full text-white uppercase tracking-wide text-center">{impactPlayer.name}</p>
-                      <div className="flex items-center gap-1 mt-1.5">
-                        <span className="text-[10px] font-black px-2 py-0.5 rounded uppercase tracking-widest bg-white/15 text-white">
+                      <p className="w-full truncate text-xs font-extrabold text-white">
+                        {impactPlayer.name}
+                      </p>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${ROLE_PILL_CLASSES[impactPlayer.role]}`}
+                        >
                           {impactPlayer.role}
                         </span>
-                        {impactPlayer.isOverseas && <span className="text-xs" title="Overseas Player">✈️</span>}
+                        {impactPlayer.isOverseas && (
+                          <Plane size={11} className="text-[#38bdf8] rotate-12" />
+                        )}
                       </div>
-                    </motion.div>
+                      <p className="mt-1 text-[10px] font-semibold tabular-nums text-amber-200">
+                        {impactPlayer.priceDisplay}
+                      </p>
+                    </div>
                   ) : (
-                    <motion.div
-                      key="impact-empty"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      className="border-2 border-dashed border-orange-200/40 bg-black/10 rounded-2xl p-3 flex flex-col items-center justify-center opacity-70 min-h-[140px]"
-                    >
-                      <div className="w-12 h-12 rounded-full border-2 border-dashed border-orange-200/40 flex items-center justify-center mb-3">
-                        <span className="text-orange-100/60 text-lg font-black">
-                          12
-                        </span>
-                      </div>
-                      <span className="text-xs font-black text-orange-100/60 uppercase tracking-widest">
+                    <div className="flex min-h-[132px] flex-col items-center justify-center rounded-xl border border-dashed border-[#f5c542]/50 bg-[#3a2204]/25 p-3 text-center">
+                      <span className="mb-1.5 flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-[#f5c542]/60 text-sm font-black text-[#f5c542]/80">
+                        12
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#f5c542]/80">
                         Impact Slot
                       </span>
-                    </motion.div>
+                    </div>
                   )}
-                </AnimatePresence>
+                </div>
               </div>
-            </div>
-            
-            {/* Warnings */}
-            <AnimatePresence>
-              {wkCount === 0 && playingXI.length === 11 && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="bg-red-500/10 border-2 border-red-500/20 text-red-600 dark:text-red-400 p-4 rounded-2xl flex items-start gap-3 font-inter"
-                >
-                  <AlertCircle className="shrink-0 mt-0.5" size={20} />
-                  <p className="text-sm font-bold tracking-wide">Your starting XI does not have a Wicket Keeper. Please add at least one WK.</p>
-                </motion.div>
-              )}
-            </AnimatePresence>
-            
-          </motion.div>
+            </DndContext>
+          </section>
         </div>
-      </div>
+      </main>
     </div>
-    </DndContext>
   );
 }
